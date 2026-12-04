@@ -21,8 +21,7 @@ Telegram 使用轮询，飞书 / Lark 使用长连接；按本文配置不需要
 最新发布版本是 [`v0.1.2`](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
 包含的修复：回答恢复的提问后回复丢失、重连或重启后恢复挂起的提问、提问挂起期间的消息排队和
 `/stop`，以及尚未配置时等待配置而不是反复退出重启。见
-[更新说明](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)和
-[审计记录](./docs/readme-audit.md)。
+[v0.1.2 更新说明](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
 
 名字来自鹊桥（_què qiáo_）：七夕传说里横跨银河、连接两个被分隔世界的喜鹊之桥。Magpie 跨越的
 是聊天平台和正在运行的 Bamboo agent 之间的距离。
