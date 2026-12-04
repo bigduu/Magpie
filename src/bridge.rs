@@ -9,7 +9,7 @@
 //! `approvals::Responder` seam (`submit_pending_response` +
 //! `resume_session_execution`, in-process). Magpie has neither — every one
 //! of those becomes an HTTP (or WS-subscribe) call against Bamboo's public
-//! `/api/v1` surface, per ARCHITECTURE.md's in-proc→API mapping table:
+//! `/api/v1` surface:
 //!
 //! | in-proc | magpie |
 //! |---|---|
@@ -477,8 +477,7 @@ impl ConnectBridge {
         }
     }
 
-    /// Ask resync (ARCHITECTURE.md: "on startup or Gap, optionally
-    /// `client.respond_pending(session_id)` to re-park a lost ask"). A
+    /// Reload pending questions from Bamboo so they can be answered after a restart. A
     /// magpie restart loses every in-memory `ChatState` (including any
     /// parked ask) while `session_map` survives on disk — if the underlying
     /// bamboo session was left paused on a question, this re-fetches it via
@@ -963,9 +962,8 @@ impl ConnectBridge {
     /// Runs `text` as a prompt for `key`'s session: `POST /chat` (creating a
     /// session server-side when `key` has none mapped yet) then
     /// `POST /execute/{id}` — see the module doc's mapping table. Subscribes
-    /// to the session's `/v2/stream` channel BEFORE calling `execute`
-    /// (ARCHITECTURE.md's documented ordering), so the very first events of a
-    /// freshly-started run are never missed.
+    /// to the session's `/v2/stream` channel before calling `execute` to
+    /// reduce the chance of missing the first events of the run.
     ///
     /// Awaited inline by the caller (not detached) so the run's completion
     /// IS this call's completion — that is what lets [`Self::drain_chat`]
@@ -1058,8 +1056,8 @@ impl ConnectBridge {
     /// A resolved answer is submitted via `POST /respond/{id}`
     /// ([`BambooApi::respond`]) — the server performs the grant + resume
     /// server-side (see the module doc's mapping table: this is what
-    /// replaces bamboo's in-proc `Responder::respond_and_resume`). Per
-    /// ARCHITECTURE.md, the bridge then re-subscribes to the session's WS
+    /// replaces bamboo's in-proc `Responder::respond_and_resume`). The
+    /// bridge obtains a fresh subscription to the session's WS
     /// channel and keeps rendering with the fresh receiver — together with
     /// the streaming renderer's carried-over [`render::StreamState`] — so the
     /// SAME chat keeps watching the SAME (now-continuing) run in the SAME
@@ -1157,7 +1155,7 @@ impl ConnectBridge {
     /// pause branch and by [`Self::resolve_resynced_ask`] (bamboo issue #9).
     ///
     /// Subscribes BEFORE responding — the same subscribe-before-execute
-    /// invariant the initial run relies on (ARCHITECTURE.md). A server-side
+    /// ordering used for an initial run. A server-side
     /// resubscribe REPLACES the channel's forwarder with a fresh broadcast
     /// cut, so subscribing after `respond` leaves a window where the resumed
     /// run's events — or, if the WS is mid-reconnect while the Subscribe

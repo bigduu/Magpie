@@ -27,8 +27,7 @@ Telegram 使用轮询，飞书 / Lark 使用长连接；按本文配置不需要
 是聊天平台和正在运行的 Bamboo agent 之间的距离。
 
 本仓库是 [Bamboo #477](https://github.com/bigduu/Bamboo-agent/issues/477) 的成果：把
-bamboo-server 进程内的 `connect/` 模块拆成独立二进制。完整设计、Magpie 依赖的 Bamboo API
-以及 `src/` 的结构见 [`ARCHITECTURE.md`](./ARCHITECTURE.md)。
+bamboo-server 进程内的 `connect/` 模块拆成独立二进制。[HTTP 客户端](src/bamboo/client.rs)和[流客户端](src/bamboo/stream.rs)定义了[消息桥接](src/bridge.rs)使用的 Bamboo API。
 
 ## 安装
 
@@ -72,7 +71,7 @@ magpie --version
 
 Magpie 按以下优先级读取 `magpie.json`：`--config` 参数，然后是 `$BAMBOO_PLUGIN_SERVICE_CONFIG`，
 最后是 `./magpie.json`。在 Unix 上，如果配置文件对同组或其他用户可读，启动时会发出警告（文件里以
-明文保存 bamboo 设备 token 和平台机器人密钥；见 `ARCHITECTURE.md`）。
+明文保存 Bamboo 设备 token 和平台机器人密钥）。
 
 ```json
 {
@@ -111,8 +110,7 @@ curl -sS -X POST http://127.0.0.1:9562/v2/pair \
 `allow_from` 为空时会拒绝所有入站消息（启动时记录警告），因此刚配置好的平台条目不会意外地对整个
 互联网开放。
 
-完整的配置 schema、Bamboo API 对照表，以及从 bamboo 进程内 `connect/` 模块继承的约束，见
-[`ARCHITECTURE.md`](./ARCHITECTURE.md)。
+可用的配置项见[配置类型和测试](src/config.rs)。
 
 在 Unix 上，请运行 `chmod 600 magpie.json` 让本地配置保持私有。配置所在目录也要保护好：Magpie
 会把对话/会话映射保存在配置文件旁边。插件构建面向 macOS、Linux 和 Windows；本次文档审查没有实测

@@ -177,10 +177,9 @@ pub enum StreamEvent {
     /// `subscribe_session` call before the next `execute`).
     Terminal { reason: String },
     /// Emitted once right after a reconnect + resubscribe cycle completes.
-    /// Per ARCHITECTURE.md's documented limitation, a resubscribe only
-    /// replays critical events + the last budget event, never the token
-    /// stream — so a consumer that receives this should treat any
-    /// in-flight rendering as possibly stale until the next terminal event.
+    /// Bamboo replays critical events and the last budget update. The
+    /// consumer may have missed tokens from the current answer. See
+    /// [Magpie #27](https://github.com/bigduu/Magpie/issues/27).
     Gap,
 }
 
@@ -224,18 +223,9 @@ impl BambooStream {
     /// [`StreamEvent`]s for that channel.
     ///
     /// Resolves once the `subscribe` frame's WS write has completed — the
-    /// strongest "established" signal the protocol offers (there is no
-    /// server-side subscribe ack; see the module doc). Callers that need the
-    /// documented "subscribe before execute" ordering (ARCHITECTURE.md) should
-    /// `await` this BEFORE issuing the `POST /execute/{id}` call: because the
-    /// WS write is flushed to the OS socket before this future resolves, and
-    /// the server drives its single WS connection's frame-processing loop
-    /// strictly in receive order, the subscribe is virtually always
-    /// established before a subsequently-issued HTTP request reaches the
-    /// server. This is a best-effort ordering guarantee, not a cross-protocol
-    /// transactional one — see the "Known limitations" section of
-    /// ARCHITECTURE.md for the accepted gap (a resubscribe after a reconnect
-    /// only replays critical + budget events, never tokens).
+    /// strongest "established" signal the protocol offers (see the module
+    /// doc). Await this before issuing `POST /execute/{id}`. The WebSocket
+    /// write and the HTTP request have independent server-side ordering.
     pub async fn subscribe_session(
         &self,
         session_id: &str,

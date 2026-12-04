@@ -1,5 +1,5 @@
 //! The Bamboo-facing layer: HTTP client, `/v2/stream` WS client, and the
-//! wire types both use. See `ARCHITECTURE.md` for the full API mapping.
+//! wire types both use.
 
 pub mod client;
 pub mod stream;
