@@ -7,8 +7,7 @@
 //! per-platform validation, the same "one live bot per platform type" guard
 //! (`multi_bot_guard`), and the same `dispatch_loop` shape — just retargeted
 //! from in-process construction to `bridge::BambooEndpoint` (HTTP + WS
-//! client pair) as the bridge's dependency. See ARCHITECTURE.md's `src/`
-//! layout table.
+//! client pair) as the bridge's dependency.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -124,8 +123,7 @@ async fn main() -> std::process::ExitCode {
     let stream = BambooStream::connect(config.bamboo.clone());
     let api: Arc<dyn BambooApi> = Arc::new(BambooEndpoint::new(client, stream));
 
-    // Session map lives BESIDE the config file, per ARCHITECTURE.md ("Config
-    // liveness" section) — `with_file_name` swaps only the final path
+    // Store the session map beside the config file. `with_file_name` swaps only the final path
     // component, so `--config /etc/magpie/magpie.json` persists to
     // `/etc/magpie/magpie_sessions.json`.
     let map_path = config_path.with_file_name("magpie_sessions.json");
@@ -222,9 +220,7 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
 
-    // Ask resync (ARCHITECTURE.md: "on startup ... optionally
-    // client.respond_pending(session_id) to re-park a lost ask") — recovers
-    // bookkeeping for any question left pending across a magpie restart.
+    // Recover bookkeeping for questions left pending across a Magpie restart.
     // Best-effort: never blocks startup on a slow/unreachable bamboo.
     bridge.resync_pending_asks(&platforms_by_name).await;
 

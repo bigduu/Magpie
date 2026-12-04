@@ -23,10 +23,7 @@
 //! does the grant-recording + re-execution + resume server-side, exactly the
 //! same code path `EngineResponder` called into). That single HTTP call is
 //! made directly by `bridge::ConnectBridge::render_until_settled` via the
-//! `bridge::BambooApi` seam — there is nothing left here to abstract over,
-//! so `Responder`/`EngineResponder`/`ConnectResumePort` and the tool
-//! re-execution block are DELETED, not ported. See ARCHITECTURE.md's in-proc
-//! → API mapping table.
+//! `bridge::BambooApi` seam. Bamboo handles approval and resume through its public API.
 //!
 //! [render_pending_ask_type]: crate::render::PendingAsk
 

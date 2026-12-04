@@ -31,9 +31,7 @@ River in the Qixi legend, connecting two separated worlds. Magpie spans the same
 a chat platform and a running Bamboo agent.
 
 This repository is [Bamboo #477](https://github.com/bigduu/Bamboo-agent/issues/477)'s
-extraction of bamboo-server's in-process `connect/` module into a standalone binary. See
-[`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full design, the Bamboo API surface Magpie
-depends on, and the layout of `src/`.
+extraction of bamboo-server's in-process `connect/` module into a standalone binary. The [HTTP client](src/bamboo/client.rs) and [stream client](src/bamboo/stream.rs) define the Bamboo API used by the [bridge](src/bridge.rs).
 
 ## Install
 
@@ -80,7 +78,7 @@ message delivery, or a complete agent run.
 Magpie reads `magpie.json` from (in priority order): the `--config` flag, then
 `$BAMBOO_PLUGIN_SERVICE_CONFIG`, then `./magpie.json`. On Unix, a config file that is
 group- or world-readable triggers a startup warning (it carries the bamboo device token and
-platform bot secrets in plaintext; see `ARCHITECTURE.md`).
+platform bot secrets in plaintext).
 
 ```json
 {
@@ -120,8 +118,7 @@ shown only once. An already-paired device can instead request a one-time code wi
 An empty `allow_from` list denies every inbound message (logged as a startup warning), so a
 freshly-configured platform entry never accidentally opens itself to the whole internet.
 
-See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the full schema, the Bamboo API mapping table,
-and the invariants carried over from bamboo's in-process `connect/` module.
+See the [configuration schema and tests](src/config.rs) for accepted settings.
 
 For a private local config on Unix, run `chmod 600 magpie.json`. Protect the
 config directory too: Magpie stores its conversation/session map beside the config.

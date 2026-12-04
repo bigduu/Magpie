@@ -8,7 +8,6 @@
 //! message types), `platforms::{telegram, feishu}` (the adapters), `render`
 //! (`AgentEvent`/`StreamEvent` stream -> platform messages), `approvals`
 //! (ask rendering/matching), and `bridge` (chat <-> bamboo-session routing).
-//! See ARCHITECTURE.md's `src/` layout table.
 
 pub mod approvals;
 pub mod bamboo;

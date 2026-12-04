@@ -238,8 +238,7 @@ fn warn_if_insecure_perms(path: &Path) {
     };
     let mode = metadata.permissions().mode();
     // Group or world read/write/execute bits set (mode & 0o077 != 0): the file
-    // carries the bamboo device token + platform bot secrets in plaintext
-    // (see ARCHITECTURE.md's "Config" section — v1 keeps secrets plaintext).
+    // carries the Bamboo device token and platform bot secrets in plaintext.
     if mode & 0o077 != 0 {
         tracing::warn!(
             "magpie: config file {path:?} is group/world readable (mode {mode:o}) — it \
