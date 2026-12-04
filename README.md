@@ -24,8 +24,7 @@ The latest release is [`v0.1.2`](https://github.com/bigduu/Magpie/releases/tag/v
 It includes fixes for replies lost after answering a resumed question, resuming pending
 questions after reconnects or restarts, queued messages and `/stop` while a question is
 pending, and waiting for initial configuration instead of exit-restart looping.
-See the [changelog](https://github.com/bigduu/Magpie/releases/tag/v0.1.2) and
-[audit notes](./docs/readme-audit.md).
+See the [v0.1.2 release notes](https://github.com/bigduu/Magpie/releases/tag/v0.1.2).
 
 Named after 鹊桥 (_què qiáo_, "magpie bridge") — the bridge of magpies that spans the Silver
 River in the Qixi legend, connecting two separated worlds. Magpie spans the same gap between
