@@ -114,7 +114,7 @@ curl -sS -X POST http://127.0.0.1:9562/v2/pair \
 Copy `device_id` into `bamboo.device_id` and `device_token` into `bamboo.token`; the token is
 shown only once. An already-paired device can instead request a one-time code with
 `POST /v2/pair/code` and redeem it with `{"code":"<code>","label":"magpie"}`. See Bamboo's
-[pairing design](https://github.com/bigduu/Bamboo-agent/blob/dev/docs/design/api-v2-transport.md).
+[pairing routes](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs).
 An empty `allow_from` list denies every inbound message (logged as a startup warning), so a
 freshly-configured platform entry never accidentally opens itself to the whole internet.
 
