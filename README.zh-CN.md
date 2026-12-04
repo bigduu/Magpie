@@ -106,7 +106,7 @@ curl -sS -X POST http://127.0.0.1:9562/v2/pair \
 把返回的 `device_id` 填入 `bamboo.device_id`，`device_token` 填入 `bamboo.token`；token 只显示
 一次。也可以由一台已配对的设备通过 `POST /v2/pair/code` 申请一次性配对码，再用
 `{"code":"<配对码>","label":"magpie"}` 兑换。见 Bamboo 的
-[配对设计](https://github.com/bigduu/Bamboo-agent/blob/dev/docs/design/api-v2-transport.md)。
+[配对路由源码](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs)。
 `allow_from` 为空时会拒绝所有入站消息（启动时记录警告），因此刚配置好的平台条目不会意外地对整个
 互联网开放。
 
