@@ -82,6 +82,10 @@ pub struct ExecuteDefaultsResponse {
 pub struct ChatRequest {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ChatExecution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
@@ -100,6 +104,8 @@ pub struct ChatRequest {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatResponse {
     pub session_id: String,
+    pub message_id: Option<String>,
+    pub start_error: Option<StartError>,
     pub stream_url: String,
     pub status: String,
     #[serde(default)]
@@ -175,84 +181,57 @@ pub struct RunningSessionsResponse {
     pub sessions: Vec<RunningSessionEntry>,
 }
 
-// ── POST /api/v1/execute/{session_id} ───────────────────────────────────
-// execute/types.rs:26-141 (`ExecuteRequest`/`ExecuteResponse`/
-// `ExecuteSyncInfo`/`ExecuteSyncReason`/`ExecuteClientSync`); status strings
-// from execute/handler/response.rs: "completed" | "already_running" |
-// "started" (202 Accepted).
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ExecuteSyncReason {
-    MessageCountMismatch,
-    LastMessageIdMismatch,
-    PendingQuestionMismatch,
-}
-
+/// The IM participant can answer Bamboo approval and clarification requests.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct ExecuteClientSync {
-    pub client_message_count: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_last_message_id: Option<String>,
-    #[serde(default)]
-    pub client_has_pending_question: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_pending_question_tool_call_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ExecuteSyncInfo {
-    pub need_sync: bool,
-    #[serde(default)]
-    pub reason: Option<ExecuteSyncReason>,
-    pub server_message_count: usize,
-    #[serde(default)]
-    pub server_last_message_id: Option<String>,
-    pub has_pending_question: bool,
-    #[serde(default)]
-    pub pending_question_tool_call_id: Option<String>,
-    pub has_pending_user_message: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct ExecuteRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_ref: Option<ProviderModelRef>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub skill_mode: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<ReasoningEffort>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_sync: Option<ExecuteClientSync>,
-    /// Headless connector run: Magpie has no interactive human approver on
-    /// the Bamboo side of the wire (#74 semantics — see execute/types.rs:132-140).
-    #[serde(default)]
+pub struct ChatExecution {
     pub no_human_approver: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ExecuteResponse {
-    pub session_id: String,
-    /// "started" | "completed" | "already_running".
-    pub status: String,
-    pub events_url: String,
-    #[serde(default)]
-    pub sync: Option<ExecuteSyncInfo>,
-    #[serde(default)]
-    pub run_id: Option<String>,
+pub struct StartError {
+    pub message: String,
 }
 
-impl ExecuteResponse {
-    pub fn is_already_running(&self) -> bool {
-        self.status == "already_running"
-    }
+#[derive(Debug, Deserialize)]
+pub(crate) struct TurnHistory {
+    pub session_id: String,
+    pub is_delta: bool,
+    pub messages: Vec<HistoryMessage>,
+}
 
-    pub fn is_started(&self) -> bool {
-        self.status == "started"
+#[derive(Debug, Deserialize)]
+pub(crate) struct HistoryMessage {
+    pub role: String,
+    pub content: String,
+    pub phase: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+    pub tool_calls: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+impl TurnHistory {
+    /// Bamboo returns a full fallback if the exact submitted input is absent.
+    /// Only its acknowledged forward delta belongs to this turn.
+    pub fn reply(self, session_id: &str, terminal: bool) -> Option<String> {
+        if self.session_id != session_id || !self.is_delta {
+            return None;
+        }
+        let last = self
+            .messages
+            .into_iter()
+            .take_while(|m| m.role != "user")
+            .last()?;
+        (last.role == "assistant"
+            && last.phase.as_deref() != Some("commentary")
+            && (terminal
+                || last.phase.as_deref() == Some("final_answer")
+                || last
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.get("turn_stats"))
+                    .is_some_and(|stats| stats.get("completed_at").is_some()))
+            && last.tool_calls.as_ref().is_none_or(Vec::is_empty)
+            && !last.content.trim().is_empty())
+        .then_some(last.content)
     }
 }
 
@@ -436,16 +415,51 @@ mod tests {
     }
 
     #[test]
-    fn execute_response_status_helpers() {
-        let resp = ExecuteResponse {
-            session_id: "s".into(),
-            status: "already_running".into(),
-            events_url: "/api/v1/events/s".into(),
-            sync: None,
-            run_id: None,
-        };
-        assert!(resp.is_already_running());
-        assert!(!resp.is_started());
+    fn history_recovery_requires_an_exact_turn_and_a_final_assistant_message() {
+        for (sid, delta, rows, terminal) in [
+            (
+                "other",
+                true,
+                serde_json::json!([{"role":"assistant","content":"wrong session"}]),
+                true,
+            ),
+            (
+                "s",
+                false,
+                serde_json::json!([{"role":"assistant","content":"old answer"}]),
+                true,
+            ),
+            (
+                "s",
+                true,
+                serde_json::json!([{"role":"user","content":"later turn"},{"role":"assistant","content":"different reply"}]),
+                true,
+            ),
+            (
+                "s",
+                true,
+                serde_json::json!([{"role":"assistant","content":"working","phase":"commentary"}]),
+                true,
+            ),
+            (
+                "s",
+                true,
+                serde_json::json!([{"role":"assistant","content":"calling","tool_calls":[{}]}]),
+                true,
+            ),
+            (
+                "s",
+                true,
+                serde_json::json!([{"role":"assistant","content":"may still be running"}]),
+                false,
+            ),
+        ] {
+            let history: TurnHistory = serde_json::from_value(serde_json::json!({
+                "session_id":sid,"is_delta":delta,"messages":rows
+            }))
+            .unwrap();
+            assert!(history.reply("s", terminal).is_none());
+        }
     }
 
     #[test]

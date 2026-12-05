@@ -27,9 +27,8 @@
 //!   `subscribe` just spawns a forwarder task server-side
 //!   (`mod.rs:568-661`). [`BambooStream::subscribe_session`] resolves
 //!   "established" to "the `subscribe` frame's WS write completed" (the
-//!   strongest signal the protocol offers); see the method doc for why this
-//!   is the documented, deliberate interpretation of the phase-1 spec's
-//!   "guaranteed subscribed before execute" requirement.
+//!   strongest signal the protocol offers). Chat consumers reconcile early
+//!   tokens against the submitted input's history.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -170,11 +169,13 @@ pub fn derive_ws_url(base_url: &str) -> Result<url::Url, StreamError> {
 /// What a [`BambooStream`] subscriber receives for one `agent.{sid}` channel.
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
+    /// The complete answer recovered from the acknowledged input's history.
+    SavedReply(String),
     /// A decoded `AgentEvent` (subset — see `bamboo::types`).
     Agent(AgentEvent),
     /// The channel's forwarder reached a terminal state server-side; no more
     /// events will arrive on THIS subscription (a new run needs a fresh
-    /// `subscribe_session` call before the next `execute`).
+    /// `subscribe_session` call for the next turn).
     Terminal { reason: String },
     /// Emitted once right after a reconnect + resubscribe cycle completes.
     /// Bamboo replays critical events and the last budget update. The
@@ -224,8 +225,7 @@ impl BambooStream {
     ///
     /// Resolves once the `subscribe` frame's WS write has completed — the
     /// strongest "established" signal the protocol offers (see the module
-    /// doc). Await this before issuing `POST /execute/{id}`. The WebSocket
-    /// write and the HTTP request have independent server-side ordering.
+    /// doc). Chat can already be running when this completes.
     pub async fn subscribe_session(
         &self,
         session_id: &str,

@@ -26,8 +26,8 @@ use serde::Serialize;
 
 use super::types::{
     ChatRequest, ChatResponse, CreateSessionRequest, CreateSessionResponse,
-    ExecuteDefaultsResponse, ExecuteRequest, ExecuteResponse, RespondPendingResponse,
-    RespondRequest, RespondSubmitResponse, RunningSessionsResponse, StopResponse,
+    ExecuteDefaultsResponse, RespondPendingResponse, RespondRequest, RespondSubmitResponse,
+    RunningSessionsResponse, StopResponse, TurnHistory,
 };
 use crate::config::BambooConfig;
 
@@ -146,6 +146,16 @@ impl BambooClient {
         path: &str,
         body: Option<&B>,
     ) -> Result<R, ClientError> {
+        self.send_json_with_key(method, path, body, None).await
+    }
+
+    async fn send_json_with_key<B: Serialize + ?Sized, R: serde::de::DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        key: Option<&str>,
+    ) -> Result<R, ClientError> {
         let method_str = method_name(&method);
         let mut attempt = 0u8;
         loop {
@@ -158,6 +168,9 @@ impl BambooClient {
                     format!("Bearer {}", self.token),
                 )
                 .header(DEVICE_ID_HEADER, &self.device_id);
+            if let Some(key) = key {
+                request = request.header("Idempotency-Key", key);
+            }
             if let Some(body) = body {
                 request = request.json(body);
             }
@@ -226,7 +239,11 @@ impl BambooClient {
 
     /// `POST /api/v1/chat` (routes/agent.rs:80).
     pub async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, ClientError> {
-        self.send_json(Method::POST, "/api/v1/chat", Some(request))
+        let key = request
+            .message_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        self.send_json_with_key(Method::POST, "/api/v1/chat", Some(request), Some(&key))
             .await
     }
 
@@ -239,15 +256,19 @@ impl BambooClient {
             .await
     }
 
-    /// `POST /api/v1/execute/{session_id}` (routes/agent.rs:204;
-    /// execute/handler/mod.rs:24).
-    pub async fn execute(
+    pub async fn turn_reply(
         &self,
         session_id: &str,
-        request: &ExecuteRequest,
-    ) -> Result<ExecuteResponse, ClientError> {
-        let path = format!("/api/v1/execute/{session_id}");
-        self.send_json(Method::POST, &path, Some(request)).await
+        message_id: &str,
+        terminal: bool,
+    ) -> Result<Option<String>, ClientError> {
+        let session: String = url::form_urlencoded::byte_serialize(session_id.as_bytes()).collect();
+        let cursor = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("since_message_id", message_id)
+            .finish();
+        let path = format!("/api/v1/sessions/{session}/history?{cursor}");
+        let history: TurnHistory = self.send_json::<(), _>(Method::GET, &path, None).await?;
+        Ok(history.reply(session_id, terminal))
     }
 
     /// `POST /api/v1/stop/{session_id}` (routes/agent.rs:214; stop/handler.rs:9).
@@ -345,11 +366,14 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v1/chat"))
-            .and(body_json(serde_json::json!({ "message": "hi" })))
+            .and(header("Idempotency-Key", "turn-1"))
+            .and(body_json(serde_json::json!({
+                "message": "hi", "message_id": "turn-1", "execution": { "no_human_approver": false }
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "session_id": "sess-1",
                 "stream_url": "/api/v1/events/sess-1",
-                "status": "streaming"
+                "message_id":"turn-1", "status":"started", "run_id":"run-1"
             })))
             .expect(1)
             .mount(&server)
@@ -358,11 +382,14 @@ mod tests {
         let client = client_for(&server, "bd1_secret");
         let request = ChatRequest {
             message: "hi".to_string(),
+            message_id: Some("turn-1".to_string()),
+            execution: Some(Default::default()),
             ..Default::default()
         };
         let response = client.chat(&request).await.unwrap();
         assert_eq!(response.session_id, "sess-1");
-        assert_eq!(response.status, "streaming");
+        assert_eq!(response.status, "started");
+        assert_eq!(response.message_id.as_deref(), Some("turn-1"));
     }
 
     #[tokio::test]
@@ -394,28 +421,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_round_trips_already_running_status() {
+    async fn history_matches_the_submitted_turn_before_the_next_user() {
         let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/v1/execute/sess-3"))
+        Mock::given(method("GET"))
+            .and(path("/api/v1/sessions/sess-3/history"))
+            .and(wiremock::matchers::query_param(
+                "since_message_id",
+                "input-3",
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "session_id": "sess-3",
-                "status": "already_running",
-                "events_url": "/api/v1/events/sess-3",
-                "sync": null,
-                "run_id": "run-1"
+                "session_id": "sess-3", "is_delta": true, "messages": [
+                    {"role":"assistant","content":"working","phase":"commentary"},
+                    {"role":"assistant","content":"the exact reply"},
+                    {"role":"user","content":"unrelated next question"},
+                    {"role":"assistant","content":"other reply"}
+                ]
             })))
             .expect(1)
             .mount(&server)
             .await;
-
-        let client = client_for(&server, "bd1_secret");
-        let response = client
-            .execute("sess-3", &ExecuteRequest::default())
-            .await
-            .unwrap();
-        assert!(response.is_already_running());
-        assert_eq!(response.run_id.as_deref(), Some("run-1"));
+        assert_eq!(
+            client_for(&server, "bd1_secret")
+                .turn_reply("sess-3", "input-3", true)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("the exact reply")
+        );
     }
 
     #[tokio::test]
