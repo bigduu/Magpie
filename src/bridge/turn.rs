@@ -66,12 +66,21 @@ impl<'a> TurnEvents<'a> {
         loop {
             // Most subscriptions immediately deliver an event. If the entire run
             // predated the subscription, the saved final is also sufficient.
-            let event = if std::mem::take(&mut self.first) {
-                match tokio::time::timeout(Duration::from_millis(250), self.rx.recv()).await {
+            let first = std::mem::take(&mut self.first);
+            let event = if first || self.queued {
+                match tokio::time::timeout(self.reattach_delay, self.rx.recv()).await {
                     Ok(event) => event,
                     Err(_) => {
                         if let Some(answer) = turn.read(false).await {
                             return Some(StreamEvent::SavedReply(answer));
+                        }
+                        if self.queued {
+                            // The prior owner's stream may have ended before
+                            // this subscription. Its successor can finish and
+                            // publish the exact reply without a live frame.
+                            self.reattach_delay =
+                                (self.reattach_delay * 2).min(Duration::from_secs(5));
+                            continue;
                         }
                         self.rx.recv().await
                     }
@@ -89,7 +98,7 @@ impl<'a> TurnEvents<'a> {
                     StreamEvent::Agent(AgentEvent::Complete { .. }) | StreamEvent::Terminal { .. },
                 )
                 | None => {
-                    if let Some(answer) = turn.read(true).await {
+                    if let Some(answer) = turn.read(!self.queued).await {
                         return Some(StreamEvent::SavedReply(answer));
                     }
                     if self.queued && event.is_some() {

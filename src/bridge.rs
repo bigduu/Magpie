@@ -1056,17 +1056,12 @@ impl ConnectBridge {
             message_id: &message_id,
         };
         if chat_response.status == "completed" {
-            if let Some(answer) = turn.read(true).await {
+            if let Some(answer) = turn.read(false).await {
                 render::send_chunks(&platform, reply_ctx, &answer).await;
-            } else {
-                reply_text(
-                    &platform,
-                    reply_ctx,
-                    "Bamboo has no completed answer for this message.",
-                )
-                .await;
+                return;
             }
-            return;
+            // The prior owner may have finished while the new input was
+            // being handed off. Subscribe until this input has its own final.
         }
         let rx = match self.api.subscribe_session(&session_id).await {
             Ok(rx) => rx,
@@ -1086,7 +1081,7 @@ impl ConnectBridge {
         };
         let queued = matches!(
             chat_response.status.as_str(),
-            "already_running" | "queued" | "accepted"
+            "already_running" | "queued" | "accepted" | "completed"
         );
         let events = TurnEvents::watch(rx, turn, queued);
         self.render_until_settled(key, platform, reply_ctx.clone(), &session_id, events)
