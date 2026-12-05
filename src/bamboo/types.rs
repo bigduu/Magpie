@@ -209,8 +209,7 @@ pub(crate) struct HistoryMessage {
 }
 
 impl TurnHistory {
-    /// Bamboo returns a full fallback if the exact submitted input is absent.
-    /// Only its acknowledged forward delta belongs to this turn.
+    /// Only a forward delta anchored to the submitted input belongs to this turn.
     pub fn reply(self, session_id: &str, terminal: bool) -> Option<String> {
         if self.session_id != session_id || !self.is_delta {
             return None;

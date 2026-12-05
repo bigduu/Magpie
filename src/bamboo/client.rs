@@ -265,6 +265,7 @@ impl BambooClient {
         let session: String = url::form_urlencoded::byte_serialize(session_id.as_bytes()).collect();
         let cursor = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("since_message_id", message_id)
+            .append_pair("require_cursor", "true")
             .finish();
         let path = format!("/api/v1/sessions/{session}/history?{cursor}");
         let history: TurnHistory = self.send_json::<(), _>(Method::GET, &path, None).await?;
@@ -429,6 +430,7 @@ mod tests {
                 "since_message_id",
                 "input-3",
             ))
+            .and(wiremock::matchers::query_param("require_cursor", "true"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "session_id": "sess-3", "is_delta": true, "messages": [
                     {"role":"assistant","content":"working","phase":"commentary"},
@@ -448,6 +450,29 @@ mod tests {
                 .as_deref(),
             Some("the exact reply")
         );
+    }
+
+    #[tokio::test]
+    async fn uncommitted_input_receives_an_empty_exact_cursor_response() {
+        use wiremock::matchers::query_param;
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/sessions/sess-3/history"))
+            .and(query_param("since_message_id", "pending-input"))
+            .and(query_param("require_cursor", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "session_id":"sess-3", "cursor_found":false, "is_delta":false,
+                "truncated":false, "messages":[]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let reply = client_for(&server, "bd1_secret")
+            .turn_reply("sess-3", "pending-input", true)
+            .await
+            .unwrap();
+        assert!(reply.is_none());
     }
 
     #[tokio::test]
