@@ -190,7 +190,7 @@ fn format_tool_line(tool_name: &str, arguments: &serde_json::Value) -> String {
     truncate_chars(&format!("⚙ {tool_name}: {summary}"), TOOL_LINE_MAX_CHARS)
 }
 
-async fn send_chunks(platform: &Arc<dyn Platform>, ctx: &ReplyCtx, text: &str) {
+pub(crate) async fn send_chunks(platform: &Arc<dyn Platform>, ctx: &ReplyCtx, text: &str) {
     for chunk in chunk_message(text, MAX_MESSAGE_CHARS) {
         if let Err(error) = platform.reply(ctx, OutboundMessage::text(chunk)).await {
             tracing::warn!("magpie render: failed to deliver reply: {error}");
@@ -230,6 +230,15 @@ pub async fn stream_execution(
     rx: mpsc::Receiver<StreamEvent>,
     prior: Option<Box<StreamState>>,
 ) -> RunOutcome {
+    render_events(platform, reply_ctx, rx.into(), prior).await
+}
+
+pub(crate) async fn render_events(
+    platform: Arc<dyn Platform>,
+    reply_ctx: ReplyCtx,
+    rx: crate::bridge::TurnEvents<'_>,
+    prior: Option<Box<StreamState>>,
+) -> RunOutcome {
     if platform.capabilities().edit_message {
         stream_execution_streaming(platform, reply_ctx, rx, prior).await
     } else {
@@ -244,7 +253,7 @@ pub async fn stream_execution(
 async fn stream_execution_legacy(
     platform: Arc<dyn Platform>,
     reply_ctx: ReplyCtx,
-    mut rx: mpsc::Receiver<StreamEvent>,
+    mut rx: crate::bridge::TurnEvents<'_>,
 ) -> RunOutcome {
     let mut final_text = String::new();
     let mut terminal_note: Option<String> = None;
@@ -280,6 +289,10 @@ async fn stream_execution_legacy(
                     ),
                     stream_state: None,
                 };
+            }
+            Some(StreamEvent::SavedReply(text)) => {
+                final_text = text;
+                break;
             }
             Some(StreamEvent::Agent(AgentEvent::Complete { .. })) => break,
             Some(StreamEvent::Agent(AgentEvent::Cancelled { message })) => {
@@ -541,7 +554,7 @@ impl StreamingRenderer {
 async fn stream_execution_streaming(
     platform: Arc<dyn Platform>,
     reply_ctx: ReplyCtx,
-    mut rx: mpsc::Receiver<StreamEvent>,
+    mut rx: crate::bridge::TurnEvents<'_>,
     prior: Option<Box<StreamState>>,
 ) -> RunOutcome {
     let mut renderer = match prior {
@@ -588,6 +601,11 @@ async fn stream_execution_streaming(
                     ),
                     stream_state: Some(Box::new(renderer.into_state())),
                 };
+            }
+            Some(StreamEvent::SavedReply(text)) => {
+                renderer.assistant_text = text;
+                renderer.finalize_success().await;
+                return RunOutcome::Terminal;
             }
             Some(StreamEvent::Agent(AgentEvent::Complete { .. })) => {
                 renderer.finalize_success().await;

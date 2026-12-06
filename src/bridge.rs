@@ -13,9 +13,9 @@
 //!
 //! | in-proc | magpie |
 //! |---|---|
-//! | `session.add_message` + `spawn_session_execution` | [`BambooApi::chat`] then [`BambooApi::execute`] |
-//! | `try_reserve_runner` / cancel_token | `execute` returning `AlreadyRunning`; [`BambooApi::stop`] by session id |
-//! | broadcast `AgentEvent` subscription | [`BambooApi::subscribe_session`] — SUBSCRIBE BEFORE EXECUTE |
+//! | `session.add_message` + `spawn_session_execution` | [`BambooApi::chat`] (one submission) |
+//! | `try_reserve_runner` / cancel_token | the Chat run receipt; [`BambooApi::stop`] by session id |
+//! | broadcast `AgentEvent` subscription | [`BambooApi::subscribe_session`] with exact-input history reconciliation |
 //! | `Responder::respond_and_resume` | [`BambooApi::respond`] (grants + resume happen server-side) |
 //! | ask resync after a restart/reconnect | [`BambooApi::respond_pending`] |
 //!
@@ -29,7 +29,7 @@
 //! There is no local `cancel_token`/`AgentRunner` reservation bookkeeping —
 //! Bamboo's server is the sole source of truth for "is this session
 //! running": `/stop/{id}` is just an HTTP call keyed by session id, and
-//! `execute`'s `AlreadyRunning` status (rather than a local reservation
+//! Chat's `already_running` status (rather than a local reservation
 //! failure) is what tells us a run is already live server-side.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -42,8 +42,8 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex, RwLock as TokioRwLock};
 use crate::approvals::{self, ParkedAsk};
 use crate::bamboo::stream::StreamEvent;
 use crate::bamboo::types::{
-    ChatRequest, ChatResponse, ExecuteRequest, ExecuteResponse, RespondPendingResponse,
-    RespondRequest, RespondSubmitResponse, StopResponse,
+    ChatExecution, ChatRequest, ChatResponse, RespondPendingResponse, RespondRequest,
+    RespondSubmitResponse, StopResponse,
 };
 use crate::bamboo::{BambooClient, BambooStream, ClientError, StreamError};
 use crate::platform::{
@@ -122,6 +122,10 @@ impl BoundedSeenSet {
 // BambooApi — the seam bridge.rs drives a run through
 // ---------------------------------------------------------------------------
 
+mod turn;
+use turn::SubmittedTurn;
+pub(crate) use turn::TurnEvents;
+
 /// Everything the bridge needs from Bamboo's public API to drive a run:
 /// the four HTTP calls plus subscribing to the `/v2/stream` WS channel. A
 /// deliberately narrow seam (mirrors bamboo's own `connect::approvals::
@@ -131,11 +135,12 @@ impl BoundedSeenSet {
 #[async_trait::async_trait]
 pub trait BambooApi: Send + Sync {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ClientError>;
-    async fn execute(
+    async fn turn_reply(
         &self,
         session_id: &str,
-        request: ExecuteRequest,
-    ) -> Result<ExecuteResponse, ClientError>;
+        message_id: &str,
+        terminal: bool,
+    ) -> Result<Option<String>, ClientError>;
     async fn stop(&self, session_id: &str) -> Result<StopResponse, ClientError>;
     async fn respond(
         &self,
@@ -177,12 +182,15 @@ impl BambooApi for BambooEndpoint {
         self.client.chat(&request).await
     }
 
-    async fn execute(
+    async fn turn_reply(
         &self,
         session_id: &str,
-        request: ExecuteRequest,
-    ) -> Result<ExecuteResponse, ClientError> {
-        self.client.execute(session_id, &request).await
+        message_id: &str,
+        terminal: bool,
+    ) -> Result<Option<String>, ClientError> {
+        self.client
+            .turn_reply(session_id, message_id, terminal)
+            .await
     }
 
     async fn stop(&self, session_id: &str) -> Result<StopResponse, ClientError> {
@@ -959,12 +967,8 @@ impl ConnectBridge {
         reply_text(platform, reply_ctx, text).await;
     }
 
-    /// Runs `text` as a prompt for `key`'s session: `POST /chat` (creating a
-    /// session server-side when `key` has none mapped yet) then
-    /// `POST /execute/{id}` — see the module doc's mapping table. Subscribes
-    /// to the session's `/v2/stream` channel before calling `execute` to
-    /// reduce the chance of missing the first events of the run.
-    ///
+    /// Submit the message with its execution settings. A stable input id binds
+    /// the acknowledgement, its retry key, and final transcript readback.
     /// Awaited inline by the caller (not detached) so the run's completion
     /// IS this call's completion — that is what lets [`Self::drain_chat`]
     /// serialize one run at a time per chat.
@@ -976,8 +980,13 @@ impl ConnectBridge {
         text: &str,
     ) {
         let existing_id = self.session_id_for_key(key).await;
+        let message_id = uuid::Uuid::new_v4().to_string();
         let chat_request = ChatRequest {
             message: text.to_string(),
+            message_id: Some(message_id.clone()),
+            execution: Some(ChatExecution {
+                no_human_approver: false,
+            }),
             session_id: existing_id.clone(),
             ..Default::default()
         };
@@ -994,54 +1003,88 @@ impl ConnectBridge {
             }
         };
         let session_id = chat_response.session_id;
-        if existing_id.as_deref() != Some(session_id.as_str()) {
+        if session_id.is_empty()
+            || existing_id
+                .as_ref()
+                .is_some_and(|expected| expected != &session_id)
+            || chat_response
+                .message_id
+                .as_ref()
+                .is_some_and(|accepted| accepted != &message_id)
+        {
+            reply_text(
+                &platform,
+                reply_ctx,
+                "Bamboo returned a different chat receipt.",
+            )
+            .await;
+            return;
+        }
+        if existing_id.is_none() {
             self.set_session_id_for_key(key, &session_id).await;
         }
+        match chat_response.status.as_str() {
+            "started" | "completed" | "already_running" | "queued" | "accepted"
+            | "local_started" => {}
+            "start_failed" => {
+                let detail = chat_response.start_error.map_or_else(
+                    || "No cause was provided.".to_owned(),
+                    |error| error.message,
+                );
+                reply_text(
+                    &platform,
+                    reply_ctx,
+                    format!("Bamboo received your message but could not start the run: {detail}"),
+                )
+                .await;
+                return;
+            }
+            other => {
+                reply_text(
+                    &platform,
+                    reply_ctx,
+                    format!("Bamboo returned an unsupported chat status: {other}"),
+                )
+                .await;
+                return;
+            }
+        }
 
+        let turn = SubmittedTurn {
+            api: self.api.as_ref(),
+            session_id: &session_id,
+            message_id: &message_id,
+        };
+        if chat_response.status == "completed" {
+            if let Some(answer) = turn.read(false).await {
+                render::send_chunks(&platform, reply_ctx, &answer).await;
+                return;
+            }
+            // The prior owner may have finished while the new input was
+            // being handed off. Subscribe until this input has its own final.
+        }
         let rx = match self.api.subscribe_session(&session_id).await {
             Ok(rx) => rx,
             Err(error) => {
-                reply_text(
-                    &platform,
-                    reply_ctx,
-                    format!("Failed to subscribe to the run: {error}"),
-                )
-                .await;
+                if let Some(answer) = turn.read(false).await {
+                    render::send_chunks(&platform, reply_ctx, &answer).await;
+                } else {
+                    reply_text(
+                        &platform,
+                        reply_ctx,
+                        format!("Failed to subscribe to the run: {error}"),
+                    )
+                    .await;
+                }
                 return;
             }
         };
-
-        // `no_human_approver: false` — a magpie-bridged chat HAS a human
-        // attached (this bridge, relaying questions to and from the chat
-        // platform), so gated actions/pending questions should escalate
-        // normally rather than being tagged "no interactive approver
-        // available" (mirrors bamboo's `create_connect_session` doc comment).
-        let execute_request = ExecuteRequest {
-            no_human_approver: false,
-            ..Default::default()
-        };
-        match self.api.execute(&session_id, execute_request).await {
-            // Whether freshly started or already running server-side
-            // (`AlreadyRunning` — e.g. a magpie restart raced a still-live
-            // run), the subscription above is already live on
-            // `agent.{session_id}` — either way we watch the SAME channel
-            // through to a terminal event. JUDGMENT CALL: no separate
-            // "queue and retry" handling for `AlreadyRunning` is needed
-            // because subscribing before executing already guarantees we
-            // observe whatever is/becomes live on that channel.
-            Ok(_response) => {}
-            Err(error) => {
-                reply_text(
-                    &platform,
-                    reply_ctx,
-                    format!("Failed to start the run: {error}"),
-                )
-                .await;
-                return;
-            }
-        }
-
-        self.render_until_settled(key, platform, reply_ctx.clone(), &session_id, rx)
+        let queued = matches!(
+            chat_response.status.as_str(),
+            "already_running" | "queued" | "accepted" | "completed"
+        );
+        let events = TurnEvents::watch(rx, turn, queued);
+        self.render_until_settled(key, platform, reply_ctx.clone(), &session_id, events)
             .await;
     }
 
@@ -1069,11 +1112,11 @@ impl ConnectBridge {
         platform: Arc<dyn Platform>,
         reply_ctx: ReplyCtx,
         session_id: &str,
-        mut rx: mpsc::Receiver<StreamEvent>,
+        mut rx: TurnEvents<'_>,
     ) {
         let mut stream_state: Option<Box<render::StreamState>> = None;
         loop {
-            match render::stream_execution(
+            match render::render_events(
                 platform.clone(),
                 reply_ctx.clone(),
                 rx,
@@ -1128,7 +1171,7 @@ impl ConnectBridge {
                                 .await
                             {
                                 Some(new_rx) => {
-                                    rx = new_rx;
+                                    rx = new_rx.into();
                                     continue;
                                 }
                                 None => return,
@@ -1154,7 +1197,7 @@ impl ConnectBridge {
     /// resolving an ask, used both by [`Self::render_until_settled`]'s live
     /// pause branch and by [`Self::resolve_resynced_ask`] (bamboo issue #9).
     ///
-    /// Subscribes BEFORE responding — the same subscribe-before-execute
+    /// Subscribes BEFORE responding — the same subscribe-before-resume
     /// ordering used for an initial run. A server-side
     /// resubscribe REPLACES the channel's forwarder with a fresh broadcast
     /// cut, so subscribing after `respond` leaves a window where the resumed
@@ -1265,7 +1308,7 @@ impl ConnectBridge {
             .respond_and_resubscribe(&platform, &reply_ctx, &session_id, &answer, None)
             .await
         {
-            self.render_until_settled(&key, platform, reply_ctx, &session_id, rx)
+            self.render_until_settled(&key, platform, reply_ctx, &session_id, rx.into())
                 .await;
         }
         self.drain_queue(&key).await;
@@ -1324,6 +1367,8 @@ async fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 
 #[cfg(test)]
 mod tests {
+    mod single_chat;
+
     use super::*;
     use crate::bamboo::types::TokenUsage;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1420,7 +1465,7 @@ mod tests {
     /// test-controlled `broadcast::Sender`.
     struct FakeBambooApi {
         chat_calls: TokioMutex<Vec<ChatRequest>>,
-        execute_calls: TokioMutex<Vec<String>>,
+        saved_answers: TokioMutex<HashMap<String, String>>,
         stop_calls: TokioMutex<Vec<String>>,
         respond_calls: TokioMutex<Vec<(String, String)>>,
         respond_pending_calls: TokioMutex<Vec<String>>,
@@ -1446,7 +1491,7 @@ mod tests {
         fn new() -> Arc<Self> {
             Arc::new(Self {
                 chat_calls: TokioMutex::new(Vec::new()),
-                execute_calls: TokioMutex::new(Vec::new()),
+                saved_answers: TokioMutex::new(HashMap::new()),
                 stop_calls: TokioMutex::new(Vec::new()),
                 respond_calls: TokioMutex::new(Vec::new()),
                 respond_pending_calls: TokioMutex::new(Vec::new()),
@@ -1463,7 +1508,7 @@ mod tests {
         fn respond_failing(reason: &str) -> Arc<Self> {
             Arc::new(Self {
                 chat_calls: TokioMutex::new(Vec::new()),
-                execute_calls: TokioMutex::new(Vec::new()),
+                saved_answers: TokioMutex::new(HashMap::new()),
                 stop_calls: TokioMutex::new(Vec::new()),
                 respond_calls: TokioMutex::new(Vec::new()),
                 respond_pending_calls: TokioMutex::new(Vec::new()),
@@ -1484,6 +1529,13 @@ mod tests {
             *self.resync_pending.lock().await = Some(response);
         }
 
+        async fn is_watching_submitted_turn(&self) -> bool {
+            let ops = self.ops.lock().await;
+            ops.iter()
+                .rposition(|op| *op == "chat")
+                .is_some_and(|chat| ops[chat + 1..].contains(&"subscribe"))
+        }
+
         /// Fetch the currently-live sender for `session_id` (panics if no
         /// `subscribe_session` call has happened yet for it) — used by tests
         /// to push `StreamEvent`s directly onto a run in flight.
@@ -1501,6 +1553,7 @@ mod tests {
     impl BambooApi for FakeBambooApi {
         async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, ClientError> {
             self.chat_calls.lock().await.push(request.clone());
+            self.ops.lock().await.push("chat");
             if let Some(message) = &self.chat_error {
                 return Err(ClientError::Api {
                     method: "POST",
@@ -1516,24 +1569,20 @@ mod tests {
             Ok(ChatResponse {
                 session_id,
                 stream_url: String::new(),
-                status: "queued".to_string(),
+                status: "started".to_string(),
+                message_id: request.message_id,
+                start_error: None,
                 goal_command: None,
             })
         }
 
-        async fn execute(
+        async fn turn_reply(
             &self,
-            session_id: &str,
-            _request: ExecuteRequest,
-        ) -> Result<ExecuteResponse, ClientError> {
-            self.execute_calls.lock().await.push(session_id.to_string());
-            Ok(ExecuteResponse {
-                session_id: session_id.to_string(),
-                status: "started".to_string(),
-                events_url: String::new(),
-                sync: None,
-                run_id: None,
-            })
+            _session_id: &str,
+            message_id: &str,
+            _terminal: bool,
+        ) -> Result<Option<String>, ClientError> {
+            Ok(self.saved_answers.lock().await.get(message_id).cloned())
         }
 
         async fn stop(&self, session_id: &str) -> Result<StopResponse, ClientError> {
@@ -1601,12 +1650,12 @@ mod tests {
                 .lock()
                 .await
                 .push(session_id.to_string());
-            self.ops.lock().await.push("subscribe");
             let (tx, rx) = mpsc::channel(16);
             self.channels
                 .lock()
                 .await
                 .insert(session_id.to_string(), tx);
+            self.ops.lock().await.push("subscribe");
             Ok(rx)
         }
     }
@@ -1863,7 +1912,7 @@ mod tests {
 
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         let session_id = bridge
@@ -1871,7 +1920,11 @@ mod tests {
             .await
             .expect("session mapped");
         assert_eq!(session_id, "sess-1");
-        assert_eq!(api.execute_calls.lock().await.as_slice(), ["sess-1"]);
+        let calls = api.chat_calls.lock().await;
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].execution.as_ref().unwrap().no_human_approver);
+        assert!(calls[0].message_id.is_some());
+        drop(calls);
 
         // End the run so the background task doesn't linger past the test.
         api.sender_for("sess-1")
@@ -1900,7 +1953,7 @@ mod tests {
             .await;
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         api.sender_for("sess-1")
@@ -1956,7 +2009,7 @@ mod tests {
                 .await;
             wait_until(|| {
                 let api = api.clone();
-                async move { api.execute_calls.lock().await.len() == 1 }
+                async move { api.is_watching_submitted_turn().await }
             })
             .await;
             api.sender_for("sess-1")
@@ -2084,7 +2137,7 @@ mod tests {
         .await;
         assert_eq!(
             api.ops.lock().await.as_slice(),
-            ["subscribe", "subscribe", "respond"],
+            ["chat", "subscribe", "subscribe", "respond"],
             "resume must subscribe before respond"
         );
 
@@ -2364,7 +2417,7 @@ mod tests {
     }
 
     /// Seeds `bridge`'s session map with `key` -> `session_id` directly
-    /// (bypassing a `chat`/`execute` call) and runs `resync_pending_asks` —
+    /// (bypassing a Chat submission) and runs `resync_pending_asks` —
     /// simulating exactly what a real magpie restart leaves behind: a
     /// persisted session map entry whose underlying bamboo session is
     /// paused on a question, with a brand-new (in-memory) `ChatState`.
@@ -2450,7 +2503,6 @@ mod tests {
             api.chat_calls.lock().await.is_empty(),
             "a resync-matched answer must never start a new run via POST /chat"
         );
-        assert!(api.execute_calls.lock().await.is_empty());
         assert!(!bridge.has_pending_ask(&key).await);
 
         // Let the resumed run finish so `busy` settles back to idle.
@@ -2514,7 +2566,6 @@ mod tests {
         .await;
         assert_eq!(api.respond_calls.lock().await[0].1, "Approve");
         assert!(api.chat_calls.lock().await.is_empty());
-        assert!(api.execute_calls.lock().await.is_empty());
 
         api.sender_for("sess-1")
             .await
@@ -2640,7 +2691,7 @@ mod tests {
         // past the test.
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         api.sender_for("sess-1")
@@ -2756,7 +2807,7 @@ mod tests {
         // the test.
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         api.sender_for("sess-1")
@@ -2864,7 +2915,7 @@ mod tests {
 
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         api.sender_for("sess-1")
@@ -2947,7 +2998,7 @@ mod tests {
 
         wait_until(|| {
             let api = api.clone();
-            async move { api.execute_calls.lock().await.len() == 1 }
+            async move { api.is_watching_submitted_turn().await }
         })
         .await;
         // `FakeBambooApi::chat` mints new ids from its own counter — which
