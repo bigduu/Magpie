@@ -20,8 +20,11 @@ long-lived connection; this guide does not require publishing a webhook endpoint
 
 ## Releases
 
-The latest release is [`v0.1.2`](https://github.com/bigduu/Magpie/releases/tag/v0.1.2).
-It includes fixes for replies lost after answering a resumed question, resuming pending
+The latest release is [`v0.2.0`](https://github.com/bigduu/Magpie/releases/tag/v0.2.0).
+It submits IM turns through the Chat API and requires
+[Bamboo `v2026.12.3`](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) or later.
+
+`v0.1.2` included fixes for replies lost after answering a resumed question, resuming pending
 questions after reconnects or restarts, queued messages and `/stop` while a question is
 pending, and waiting for initial configuration instead of exit-restart looping.
 See the [v0.1.2 release notes](https://github.com/bigduu/Magpie/releases/tag/v0.1.2).
@@ -46,10 +49,10 @@ magpie --version
 [Magpie releases](https://github.com/bigduu/Magpie/releases/latest) also publish:
 
 - `magpie-plugin-v<version>.tar.gz` — the Bamboo service-plugin bundle. With `bamboo serve`
-  running, install **v0.1.2** with:
+  running, install **v0.2.0** with:
 
   ```bash
-  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.1.2/magpie-plugin-v0.1.2.tar.gz
+  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
   ```
 
   Bamboo verifies the signed release's `.sig` sidecar with the Magpie key in its default
