@@ -18,8 +18,11 @@ Telegram 使用轮询，飞书 / Lark 使用长连接；按本文配置不需要
 
 ## 发布版本
 
-最新发布版本是 [`v0.1.2`](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
-包含的修复：回答恢复的提问后回复丢失、重连或重启后恢复挂起的提问、提问挂起期间的消息排队和
+最新发布版本是 [`v0.2.0`](https://github.com/bigduu/Magpie/releases/tag/v0.2.0)。
+此版本通过 Chat API 提交 IM 消息，需要
+[Bamboo `v2026.12.3`](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) 或更新版本。
+
+`v0.1.2` 修复了回答恢复的提问后回复丢失、重连或重启后恢复挂起的提问、提问挂起期间的消息排队和
 `/stop`，以及尚未配置时等待配置而不是反复退出重启。见
 [v0.1.2 更新说明](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
 
@@ -42,10 +45,10 @@ magpie --version
 [Magpie releases](https://github.com/bigduu/Magpie/releases/latest) 还发布：
 
 - `magpie-plugin-v<version>.tar.gz` — Bamboo 服务插件包。在 `bamboo serve` 运行时，用下面的
-  命令安装 **v0.1.2**：
+  命令安装 **v0.2.0**：
 
   ```bash
-  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.1.2/magpie-plugin-v0.1.2.tar.gz
+  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
   ```
 
   Bamboo 会用默认信任库中的 Magpie 公钥校验签名 release 的 `.sig` 文件，不需要任何跳过校验的
