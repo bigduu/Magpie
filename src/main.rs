@@ -1,4 +1,4 @@
-//! Magpie (鹊) — standalone IM connector for Bamboo.
+//! Bamboo Messenger — standalone IM connector for Bamboo.
 //!
 //! Phase 2: wires phase 1's Bamboo-facing layer (`bamboo::client`,
 //! `bamboo::stream`) together with the ported platform adapters + bridge
@@ -36,12 +36,12 @@ const CONFIG_POLL_INTERVAL: Duration = Duration::from_secs(30);
 /// evidence it's alive and waiting, without spamming a line every 30s.
 const IDLE_REMINDER_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// Magpie — the standalone IM connector for Bamboo.
+/// Bamboo Messenger — the standalone IM connector for Bamboo.
 #[derive(Debug, Parser)]
 #[command(
     name = "magpie",
     version,
-    about = "Standalone IM connector for Bamboo (鹊桥)"
+    about = "Bamboo Messenger: connect Bamboo to Telegram, Feishu, or Lark"
 )]
 struct Args {
     /// Path to magpie.json. Overrides $BAMBOO_PLUGIN_SERVICE_CONFIG and the
