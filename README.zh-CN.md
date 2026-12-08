@@ -1,8 +1,8 @@
-# Magpie（鹊）
+# Bamboo Messenger
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-Magpie 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的独立即时通讯连接器。它让你在
+Bamboo Messenger 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的独立即时通讯连接器。它让你在
 **飞书 / Lark** 或 Telegram 里驱动 Bamboo agent 会话，只通过 Bamboo 公开的 HTTP/WS API 通信，
 从不调用进程内部接口；它以 Bamboo **服务插件**的形式发布：由 bamboo-server 负责安装、启动、
 监控和重启。
@@ -10,7 +10,7 @@ Magpie 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的独立即时通�
 ## 在聊天软件里继续干活
 
 在飞书 / Lark 或 Telegram 里给正在运行的 Bamboo agent 发一条请求，回复会出现在同一个对话里。
-如果你想给已有的 Bamboo 加一个即时通讯入口，Magpie 就很合适；它不能替代 agent 运行时，也不
+如果你想给已有的 Bamboo 加一个即时通讯入口，Bamboo Messenger 就很合适；它不能替代 agent 运行时，也不
 负责模型 provider 的配置。用每个平台的 `allow_from` 列表限制谁可以使用。
 
 你需要：一个可访问的 Bamboo 服务、一份已配对的 Bamboo 设备凭据，以及所选平台的机器人/应用凭据。
@@ -26,13 +26,12 @@ Telegram 使用轮询，飞书 / Lark 使用长连接；按本文配置不需要
 `/stop`，以及尚未配置时等待配置而不是反复退出重启。见
 [v0.1.2 更新说明](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
 
-名字来自鹊桥（_què qiáo_）：七夕传说里横跨银河、连接两个被分隔世界的喜鹊之桥。Magpie 跨越的
-是聊天平台和正在运行的 Bamboo agent 之间的距离。
-
 本仓库是 [Bamboo #477](https://github.com/bigduu/Bamboo-agent/issues/477) 的成果：把
 bamboo-server 进程内的 `connect/` 模块拆成独立二进制。[HTTP 客户端](src/bamboo/client.rs)和[流客户端](src/bamboo/stream.rs)定义了[消息桥接](src/bridge.rs)使用的 Bamboo API。
 
 ## 安装
+
+Bamboo Messenger 原名 Magpie。`magpie` 命令、Homebrew formula、插件和服务 ID、发布链接及配置路径均不变。
 
 **Homebrew**（macOS / Linux x86_64 独立二进制）：
 
@@ -42,7 +41,7 @@ brew install bigduu/tap/magpie
 magpie --version
 ```
 
-[Magpie releases](https://github.com/bigduu/Magpie/releases/latest) 还发布：
+[Bamboo Messenger 发布页](https://github.com/bigduu/Magpie/releases/latest) 还发布：
 
 - `magpie-plugin-v<version>.tar.gz` — Bamboo 服务插件包。在 `bamboo serve` 运行时，用下面的
   命令安装 **v0.2.0**：
@@ -51,11 +50,11 @@ magpie --version
   bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
   ```
 
-  Bamboo 会用默认信任库中的 Magpie 公钥校验签名 release 的 `.sig` 文件，不需要任何跳过校验的
+  Bamboo 会用默认信任库中的 `magpie` 公钥校验签名 release 的 `.sig` 文件，不需要任何跳过校验的
   参数。之后由 Bamboo 选择对应平台的二进制并管理服务的生命周期。把 `magpie.json` 放到
   `<Bamboo 数据目录>/plugin_service_config/magpie/config.json`（通常是
-  `~/.bamboo/plugin_service_config/magpie/config.json`），Bamboo 会把这个路径传给 Magpie。
-- `magpie-v<version>-<target>.*` — 独立二进制压缩包（Homebrew 安装的也是这一类）。如果由其他进程管理器来管理 Magpie，就用它；也可以
+  `~/.bamboo/plugin_service_config/magpie/config.json`），Bamboo 会把这个路径传给 Bamboo Messenger。
+- `magpie-v<version>-<target>.*` — 独立二进制压缩包（Homebrew 安装的也是这一类）。如果由其他进程管理器来管理 Bamboo Messenger，就用它；也可以
   从源码构建同样的二进制：
 
   ```bash
@@ -72,7 +71,7 @@ magpie --version
 
 ## 配置
 
-Magpie 按以下优先级读取 `magpie.json`：`--config` 参数，然后是 `$BAMBOO_PLUGIN_SERVICE_CONFIG`，
+Bamboo Messenger 按以下优先级读取 `magpie.json`：`--config` 参数，然后是 `$BAMBOO_PLUGIN_SERVICE_CONFIG`，
 最后是 `./magpie.json`。在 Unix 上，如果配置文件对同组或其他用户可读，启动时会发出警告（文件里以
 明文保存 Bamboo 设备 token 和平台机器人密钥）。
 
@@ -96,7 +95,7 @@ Magpie 按以下优先级读取 `magpie.json`：`--config` 参数，然后是 `$
 }
 ```
 
-`bamboo.device_id`/`bamboo.token` 是 Bamboo 签发的已配对设备凭据，Magpie 的每个请求都以这个
+`bamboo.device_id`/`bamboo.token` 是 Bamboo 签发的已配对设备凭据，Bamboo Messenger 的每个请求都以这个
 设备的身份认证。Lotus Next 目前还没有设备配对界面，需要调用 Bamboo 的 `POST /v2/pair` 接口获取。
 在 Bamboo 已启用访问密码的情况下：
 
@@ -115,7 +114,7 @@ curl -sS -X POST http://127.0.0.1:9562/v2/pair \
 
 可用的配置项见[配置类型和测试](src/config.rs)。
 
-在 Unix 上，请运行 `chmod 600 magpie.json` 让本地配置保持私有。配置所在目录也要保护好：Magpie
+在 Unix 上，请运行 `chmod 600 magpie.json` 让本地配置保持私有。配置所在目录也要保护好：Bamboo Messenger
 会把对话/会话映射保存在配置文件旁边。插件构建面向 macOS、Linux 和 Windows；本次文档审查没有实测
 各平台的原生行为，也没有通过真实即时通讯账号收发消息。
 
@@ -132,10 +131,10 @@ curl -sS -X POST http://127.0.0.1:9562/v2/pair \
    直接打字回复也可以。
 4. 飞书（国内）设置 `"domain": "feishu"`，Lark 设置 `"domain": "lark"`；也可以填一个 `https://`
    开头的 base URL。
-5. 把你的 `open_id`（`ou_…`）加进 `allow_from`。如果不知道自己的 open_id，先启动 Magpie，给机器人
+5. 把你的 `open_id`（`ou_…`）加进 `allow_from`。如果不知道自己的 open_id，先启动 Bamboo Messenger，给机器人
    发一条消息，然后在日志里找 `rejected inbound message — user not in allow_from` 这条警告，里面
    记录了你的 `user_id`。
-6. 发布应用版本，让它在你的组织内可用，然后直接私聊机器人。在群聊里，只有 @ 机器人时 Magpie 才会
+6. 发布应用版本，让它在你的组织内可用，然后直接私聊机器人。在群聊里，只有 @ 机器人时 Bamboo Messenger 才会
    响应。
 
 聊天命令：`/new` 开始新会话，`/stop` 停止当前任务，`/status` 查看当前会话。回复以文本卡片形式

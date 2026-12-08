@@ -1,13 +1,13 @@
-# Magpie bamboo-plugin manifest
+# Bamboo Messenger plugin manifest
 
-`plugin.json` declares Magpie as a bamboo-plugin `services` entry (bamboo
+`plugin.json` declares Bamboo Messenger as a bamboo-plugin `services` entry (bamboo
 issue #479): once installed under `~/.bamboo/plugins/magpie/`, bamboo-server's
 `ServiceManager` spawns, health-checks, and restarts the `magpie` binary
 itself — no separate process manager needed.
 
 ## Config
 
-Magpie's own `main.rs` resolves its config path in this order: `--config`
+The `magpie` binary's `main.rs` resolves its config path in this order: `--config`
 flag > `$BAMBOO_PLUGIN_SERVICE_CONFIG` env var > `./magpie.json`. As a plugin
 service, bamboo-server sets `BAMBOO_PLUGIN_SERVICE_CONFIG` when it spawns the
 process, so `plugin.json`'s `services[0].args` is intentionally empty — the
@@ -62,7 +62,7 @@ signature over the exact bundle bytes, published hex-encoded as the
 `.tar.gz.sig` sidecar) with the key whose public half is committed at
 `signing-key.pub`. The private key exists only as the
 `MAGPIE_PLUGIN_SIGNING_KEY` GitHub Actions repo secret. bamboo verifies the
-signature against its `plugin_trust.trusted_keys` store (magpie's key ships
+signature against its `plugin_trust.trusted_keys` store (the `magpie` key ships
 in bamboo's defaults, next to nova's), so an official signed release
 installs with no `--allow-unsigned` flag; if the secret is missing at
 release time the bundle is published unsigned with a workflow warning.

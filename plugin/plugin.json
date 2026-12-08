@@ -1,13 +1,13 @@
 {
   "id": "magpie",
-  "name": "Magpie",
+  "name": "Bamboo Messenger",
   "version": "0.0.0",
-  "description": "Standalone IM connector for Bamboo (鹊桥) — drives agent sessions from Telegram/Feishu over Bamboo's public HTTP/WS API.",
+  "description": "IM connector for Bamboo that drives agent sessions from Telegram, Feishu, and Lark over Bamboo's public HTTP/WS API.",
   "provides": {
     "services": [
       {
         "id": "magpie",
-        "name": "Magpie IM connector",
+        "name": "Bamboo Messenger",
         "enabled": true,
         "command": "${platform_bin}",
         "args": [],

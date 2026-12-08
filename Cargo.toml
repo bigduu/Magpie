@@ -2,7 +2,7 @@
 name = "magpie"
 version = "0.2.0"
 edition = "2021"
-description = "Magpie (鹊) — standalone IM connector for Bamboo. Drives Bamboo agent sessions from Telegram/Feishu over Bamboo's public HTTP/WS API."
+description = "Bamboo Messenger — standalone IM connector for Bamboo. Drives agent sessions from Telegram, Feishu, and Lark over Bamboo's public HTTP/WS API."
 license = "MIT"
 repository = "https://github.com/bigduu/magpie"
 
