@@ -1,44 +1,29 @@
-# Magpie (鹊)
+# Magpie
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[Install](#install) · [Config](#config) · [First message](#first-message) · [Releases](https://github.com/bigduu/Magpie/releases) · [简体中文](README.zh-CN.md)
 
-Magpie is the standalone IM connector for [Bamboo](https://github.com/bigduu/Bamboo-agent). It
-drives Bamboo agent sessions from IM platforms (Telegram, Feishu/Lark) exclusively over
-Bamboo's public HTTP/WS API — never in-process internals — and ships as a Bamboo **service
-plugin**: bamboo-server installs, spawns, supervises, and restarts it.
+**Talk to your Bamboo agent from Telegram, Feishu, or Lark.** Send a task from your phone, answer a question, and get the result in the same chat. [Bamboo](https://github.com/bigduu/Bamboo-agent) runs the task on your computer or server. Magpie connects the chat to that running agent.
 
-## Keep working from your chat app
+![A user asks how to run tests, receives the command, then asks what --locked means.](docs/demos/chat-en.svg)
 
-Send a request from Telegram or Feishu/Lark to a running Bamboo agent and receive
-its responses in the same conversation. Magpie is useful when you want an IM entry
-point for an existing Bamboo setup; it does not replace the agent runtime or its
-model-provider configuration. Restrict access with each platform's `allow_from` list.
-
-You need a reachable Bamboo server, a paired Bamboo device credential, and a bot/app
-credential for your chosen platform. Telegram uses polling and Feishu/Lark uses a
-long-lived connection; this guide does not require publishing a webhook endpoint.
-
-## Releases
-
-The latest release is [`v0.2.0`](https://github.com/bigduu/Magpie/releases/tag/v0.2.0).
-It submits IM turns through the Chat API and requires
-[Bamboo `v2026.12.3`](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) or later.
-
-`v0.1.2` included fixes for replies lost after answering a resumed question, resuming pending
-questions after reconnects or restarts, queued messages and `/stop` while a question is
-pending, and waiting for initial configuration instead of exit-restart looping.
-See the [v0.1.2 release notes](https://github.com/bigduu/Magpie/releases/tag/v0.1.2).
-
-Named after 鹊桥 (_què qiáo_, "magpie bridge") — the bridge of magpies that spans the Silver
-River in the Qixi legend, connecting two separated worlds. Magpie spans the same gap between
-a chat platform and a running Bamboo agent.
-
-This repository is [Bamboo #477](https://github.com/bigduu/Bamboo-agent/issues/477)'s
-extraction of bamboo-server's in-process `connect/` module into a standalone binary. The [HTTP client](src/bamboo/client.rs) and [stream client](src/bamboo/stream.rs) define the Bamboo API used by the [bridge](src/bridge.rs).
+*Illustrated example. Magpie remembers the Bamboo session for each combination of platform, chat, and sender.*
 
 ## Install
 
-**Homebrew** (macOS / Linux x86_64 standalone binary):
+Start with a running Bamboo server and a working model. [Magpie v0.2.0](https://github.com/bigduu/Magpie/releases/tag/v0.2.0) uses the Chat API and requires [Bamboo v2026.12.3](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) or later.
+
+With `bamboo serve` running, install the service plugin from another terminal.
+
+```sh
+bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
+```
+
+Bamboo verifies the bundle's `.sig` with its built-in Magpie key, selects the platform binary, and manages restarts. Save the [configuration](#config) in `plugin_service_config/magpie/config.json` under your Bamboo data directory, normally `~/.bamboo`. A newly installed plugin waits for the file and checks again every 30 seconds.
+
+<details>
+<summary>Run independently with Homebrew, a binary, or Rust</summary>
+
+Use this option if you manage the process yourself. Homebrew supports macOS and Linux x86_64.
 
 ```sh
 brew tap bigduu/tap
@@ -46,112 +31,95 @@ brew install bigduu/tap/magpie
 magpie --version
 ```
 
-[Magpie releases](https://github.com/bigduu/Magpie/releases/latest) also publish:
+You can also download a `magpie-v<version>-<target>.*` archive from [Releases](https://github.com/bigduu/Magpie/releases/latest) or build from source.
 
-- `magpie-plugin-v<version>.tar.gz` — the Bamboo service-plugin bundle. With `bamboo serve`
-  running, install **v0.2.0** with:
+```sh
+git clone https://github.com/bigduu/Magpie.git
+cd Magpie
+cargo build --release --locked
+cargo test --locked
+```
 
-  ```bash
-  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
-  ```
+After saving the config as `./magpie.json`, run these commands. For a source build, replace `magpie` with `./target/release/magpie`.
 
-  Bamboo verifies the signed release's `.sig` sidecar with the Magpie key in its default
-  trust store, so no trust-bypass flags are needed. Bamboo then selects the platform binary
-  and owns the service lifecycle. Put `magpie.json` at
-  `<Bamboo data dir>/plugin_service_config/magpie/config.json` (normally
-  `~/.bamboo/plugin_service_config/magpie/config.json`); Bamboo passes that path to Magpie.
-- `magpie-v<version>-<target>.*` — standalone binary archives (also what Homebrew installs).
-  Or build from source:
+```sh
+magpie --config ./magpie.json --check
+magpie --config ./magpie.json
+```
 
-  ```bash
-  git clone https://github.com/bigduu/Magpie.git
-  cd Magpie
-  cargo build --release
-  ./target/release/magpie --config ./magpie.json --check   # smoke-test auth + connectivity
-  ./target/release/magpie --config ./magpie.json            # run
-  ```
+`--check` calls Bamboo's `GET /api/v1/execute/defaults` and prints the resolved model. To verify bot credentials and delivery, send a [first message](#first-message).
 
-`--check` calls `GET /api/v1/execute/defaults` against the configured Bamboo instance and
-prints the resolved model, then exits — use it to confirm the device token and base URL are
-correct before wiring up a platform. It does not validate Telegram/Feishu credentials,
-message delivery, or a complete agent run.
+</details>
 
 ## Config
 
-Magpie reads `magpie.json` from (in priority order): the `--config` flag, then
-`$BAMBOO_PLUGIN_SERVICE_CONFIG`, then `./magpie.json`. On Unix, a config file that is
-group- or world-readable triggers a startup warning (it carries the bamboo device token and
-platform bot secrets in plaintext).
+1. **Pair Magpie with Bamboo.** Use a dedicated device ID and token. The [pairing endpoint](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs) returns `device_id` and `device_token` once. Copy them into `bamboo.device_id` and `bamboo.token`.
+
+   <details>
+   <summary>Pair with an access password or a one-time code</summary>
+
+   Use a paired device to request a single-use code via `POST /v2/pair/code`. On the local machine, run the following command with Python 3 and enter the code at the hidden prompt. Keep the returned device token private.
+
+   ```sh
+   python3 -c 'import getpass, json; print(json.dumps({"code": getpass.getpass("Pairing: "), "label": "magpie"}))' |
+     curl -fsS http://127.0.0.1:9562/v2/pair -H 'Content-Type: application/json' --data-binary @-
+   ```
+
+   If your server uses an access password, replace `"code"` with `"root_password"` in the Python snippet and enter the password at the prompt.
+
+   </details>
+
+2. **Choose your bot.** Keep only the platform entries you need. Telegram uses polling. [Feishu and Lark](#feishulark-setup) use a long connection. Neither requires a public webhook.
+3. **Allow specific senders.** Set `allow_from` to your Telegram user ID or Feishu/Lark `open_id`, as strings. An empty list blocks every sender.
+
+Replace the placeholders before saving. The file holds plaintext secrets. On Unix, use `chmod 600` on the file and keep its directory private. Magpie saves the session map alongside it.
 
 ```json
 {
   "bamboo": {
     "base_url": "http://127.0.0.1:9562",
-    "device_id": "bamboo_abc123",
-    "token": "bd1_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "device_id": "<device_id>",
+    "token": "<device_token>"
   },
   "platforms": [
-    { "type": "telegram", "token": "123456:ABC-DEF...", "allow_from": ["123456789"] },
+    {
+      "type": "telegram",
+      "token": "<bot token>",
+      "allow_from": ["<Telegram user ID>"]
+    },
     {
       "type": "feishu",
-      "app_id": "cli_xxxxxxxx",
-      "app_secret": "xxxxxxxxxxxxxxxx",
+      "app_id": "<app ID>",
+      "app_secret": "<app secret>",
       "domain": "feishu",
-      "allow_from": ["ou_xxxxxxxx"]
+      "allow_from": ["<open_id>"]
     }
   ]
 }
 ```
 
-`bamboo.device_id`/`bamboo.token` are a paired device credential minted by Bamboo —
-Magpie authenticates every request as that device. Lotus Next does not have a device-pairing screen yet;
-request the credential from Bamboo's `POST /v2/pair` endpoint. With a Bamboo access password
-enabled:
+[Config lookup order](src/config.rs) is `--config`, then `$BAMBOO_PLUGIN_SERVICE_CONFIG`, then `./magpie.json`.
 
-```bash
-curl -sS -X POST http://127.0.0.1:9562/v2/pair \
-  -H 'Content-Type: application/json' \
-  -d '{"root_password":"<your Bamboo access password>","label":"magpie"}'
-```
+## First message
 
-Copy `device_id` into `bamboo.device_id` and `device_token` into `bamboo.token`; the token is
-shown only once. An already-paired device can instead request a one-time code with
-`POST /v2/pair/code` and redeem it with `{"code":"<code>","label":"magpie"}`. See Bamboo's
-[pairing routes](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs).
-An empty `allow_from` list denies every inbound message (logged as a startup warning), so a
-freshly-configured platform entry never accidentally opens itself to the whole internet.
+Message your bot privately. Try “Remember the word orchid for this conversation.” Then ask “Which word did I give you?” and check that the reply comes back in the same chat.
 
-See the [configuration schema and tests](src/config.rs) for accepted settings.
+- `/status` shows the current session and whether it is busy.
+- `/stop` stops the current task.
+- `/new` starts a fresh session for this chat and sender.
 
-For a private local config on Unix, run `chmod 600 magpie.json`. Protect the
-config directory too: Magpie stores its conversation/session map beside the config.
-Plugin builds target macOS, Linux, and Windows; this documentation review did not
-exercise native platform behavior or send messages through real IM accounts.
+If the bot stays silent, check the sender ID in `allow_from` and look for `user not in allow_from` in the logs.
 
 ## Feishu/Lark setup
 
-These steps follow what the Feishu adapter in `src/platforms/feishu/` implements:
+1. Create a custom app in [Feishu](https://open.feishu.cn/app) or [Lark](https://open.larksuite.com/app). Enable the bot, grant it permissions to receive and send messages, and copy its App ID and App Secret.
+2. Subscribe to `im.message.receive_v1` over a long connection. Enable `card.action.trigger` to answer questions and approvals with buttons. Typed replies also work.
+3. Use `"type": "feishu"` for both platforms. Set `domain` to `feishu`, `lark`, or an HTTPS base URL.
+4. Publish the app to your organization. To find your `open_id`, send a message with an empty allowlist and check the rejected message's `user_id` in the logs. Add your ID and restart Magpie.
+5. Message the bot directly or @mention it in a group. Replies use text cards without files or images.
 
-1. In the [Feishu Open Platform](https://open.feishu.cn/app) (or
-   [Lark Developer](https://open.larksuite.com/app)), create a custom app for your
-   organization and enable its **bot** capability. Copy its App ID (`cli_…`) and
-   App Secret into `app_id` / `app_secret`.
-2. Under event subscriptions, choose **long connection** delivery (no public URL is
-   needed) and subscribe to `im.message.receive_v1`. Grant the app the message
-   permissions needed to receive messages and send messages as the bot.
-3. To answer agent questions and approvals with buttons, also enable the card
-   callback `card.action.trigger` over the long connection. Typed replies also work.
-4. Set `"domain": "feishu"` for Feishu (China) or `"domain": "lark"` for Lark;
-   an `https://` base URL is also accepted.
-5. Add your `open_id` (`ou_…`) to `allow_from`. If you do not know it, start
-   Magpie, send the bot a message and look for the warning
-   `rejected inbound message — user not in allow_from`; it logs your `user_id`.
-6. Publish the app version so it can be used in your organization, then message the
-   bot directly. In group chats Magpie only responds when the bot is @-mentioned.
+## How it works
 
-Chat commands: `/new` starts a new session, `/stop` stops the current run and
-`/status` shows the current session. Replies are text cards; images and files are
-not sent.
+The [bridge](src/bridge.rs) uses Bamboo's [HTTP API](src/bamboo/client.rs) and [WebSocket stream](src/bamboo/stream.rs). The [original extraction](https://github.com/bigduu/Bamboo-agent/issues/477) made Magpie a separate process. Its name comes from *Queqiao*, the magpie bridge in the Qixi legend.
 
-The console labels and permission names above may differ slightly between Feishu
-and Lark versions; this review did not create a live app.
+[MIT license](LICENSE)

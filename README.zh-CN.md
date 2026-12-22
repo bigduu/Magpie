@@ -1,40 +1,29 @@
-# Magpie（鹊）
+# 鹊 Magpie
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[安装](#安装) · [配置](#配置) · [发送第一条消息](#发送第一条消息) · [发布记录](https://github.com/bigduu/Magpie/releases) · [English](README.md)
 
-Magpie 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的独立即时通讯连接器。它让你在
-**飞书 / Lark** 或 Telegram 里驱动 Bamboo agent 会话，只通过 Bamboo 公开的 HTTP/WS API 通信，
-从不调用进程内部接口；它以 Bamboo **服务插件**的形式发布：由 bamboo-server 负责安装、启动、
-监控和重启。
+**在飞书、Lark 或 Telegram 里给 Bamboo 派任务。** 用手机发消息，回答助手的追问，在原对话里收结果。[Bamboo](https://github.com/bigduu/Bamboo-agent/blob/dev/README.zh-CN.md) 在你的电脑或服务器上执行任务，鹊负责传递消息。
 
-## 在聊天软件里继续干活
+![用户询问测试命令，收到回答后在同一对话中追问 --locked 参数的含义。](docs/demos/chat-zh.svg)
 
-在飞书 / Lark 或 Telegram 里给正在运行的 Bamboo agent 发一条请求，回复会出现在同一个对话里。
-如果你想给已有的 Bamboo 加一个即时通讯入口，Magpie 就很合适；它不能替代 agent 运行时，也不
-负责模型 provider 的配置。用每个平台的 `allow_from` 列表限制谁可以使用。
-
-你需要：一个可访问的 Bamboo 服务、一份已配对的 Bamboo 设备凭据，以及所选平台的机器人/应用凭据。
-Telegram 使用轮询，飞书 / Lark 使用长连接；按本文配置不需要对外暴露 webhook 地址。
-
-## 发布版本
-
-最新发布版本是 [`v0.2.0`](https://github.com/bigduu/Magpie/releases/tag/v0.2.0)。
-此版本通过 Chat API 提交 IM 消息，需要
-[Bamboo `v2026.12.3`](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) 或更新版本。
-
-`v0.1.2` 修复了回答恢复的提问后回复丢失、重连或重启后恢复挂起的提问、提问挂起期间的消息排队和
-`/stop`，以及尚未配置时等待配置而不是反复退出重启。见
-[v0.1.2 更新说明](https://github.com/bigduu/Magpie/releases/tag/v0.1.2)。
-
-名字来自鹊桥（_què qiáo_）：七夕传说里横跨银河、连接两个被分隔世界的喜鹊之桥。Magpie 跨越的
-是聊天平台和正在运行的 Bamboo agent 之间的距离。
-
-本仓库是 [Bamboo #477](https://github.com/bigduu/Bamboo-agent/issues/477) 的成果：把
-bamboo-server 进程内的 `connect/` 模块拆成独立二进制。[HTTP 客户端](src/bamboo/client.rs)和[流客户端](src/bamboo/stream.rs)定义了[消息桥接](src/bridge.rs)使用的 Bamboo API。
+*对话示意。鹊根据平台、聊天和发送者找到对应的 Bamboo 会话，让你能接着上次的话题聊。*
 
 ## 安装
 
-**Homebrew**（macOS / Linux x86_64 独立二进制）：
+先启动 Bamboo 并配置好可用的模型。[鹊 v0.2.0](https://github.com/bigduu/Magpie/releases/tag/v0.2.0) 通过 Chat API 发送消息，需要 [Bamboo v2026.12.3](https://github.com/bigduu/Bamboo-agent/releases/tag/v2026.12.3) 或更新版本。
+
+保持 `bamboo serve` 运行，在另一个终端安装服务插件。
+
+```sh
+bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
+```
+
+Bamboo 用内置的鹊公钥校验安装包的 `.sig` 签名，选择对应平台的程序并管理服务重启。将[配置](#配置)保存到 Bamboo 数据目录下的 `plugin_service_config/magpie/config.json`。数据目录通常是 `~/.bamboo`。新装的插件会等待配置文件，每 30 秒检查一次。
+
+<details>
+<summary>通过 Homebrew、独立安装包或 Rust 自行运行</summary>
+
+如果想自行管理进程，可以独立安装。Homebrew 支持 macOS 和 Linux x86_64。
 
 ```sh
 brew tap bigduu/tap
@@ -42,103 +31,95 @@ brew install bigduu/tap/magpie
 magpie --version
 ```
 
-[Magpie releases](https://github.com/bigduu/Magpie/releases/latest) 还发布：
+也可以从[发布页](https://github.com/bigduu/Magpie/releases/latest)下载 `magpie-v<version>-<target>.*` 压缩包，或从源码构建。
 
-- `magpie-plugin-v<version>.tar.gz` — Bamboo 服务插件包。在 `bamboo serve` 运行时，用下面的
-  命令安装 **v0.2.0**：
+```sh
+git clone https://github.com/bigduu/Magpie.git
+cd Magpie
+cargo build --release --locked
+cargo test --locked
+```
 
-  ```bash
-  bamboo plugin install https://github.com/bigduu/Magpie/releases/download/v0.2.0/magpie-plugin-v0.2.0.tar.gz
-  ```
+把配置保存到 `./magpie.json` 后执行以下命令。如果从源码构建，请把 `magpie` 换成 `./target/release/magpie`。
 
-  Bamboo 会用默认信任库中的 Magpie 公钥校验签名 release 的 `.sig` 文件，不需要任何跳过校验的
-  参数。之后由 Bamboo 选择对应平台的二进制并管理服务的生命周期。把 `magpie.json` 放到
-  `<Bamboo 数据目录>/plugin_service_config/magpie/config.json`（通常是
-  `~/.bamboo/plugin_service_config/magpie/config.json`），Bamboo 会把这个路径传给 Magpie。
-- `magpie-v<version>-<target>.*` — 独立二进制压缩包（Homebrew 安装的也是这一类）。如果由其他进程管理器来管理 Magpie，就用它；也可以
-  从源码构建同样的二进制：
+```sh
+magpie --config ./magpie.json --check
+magpie --config ./magpie.json
+```
 
-  ```bash
-  git clone https://github.com/bigduu/Magpie.git
-  cd Magpie
-  cargo build --release
-  ./target/release/magpie --config ./magpie.json --check   # 冒烟测试认证和连通性
-  ./target/release/magpie --config ./magpie.json            # 运行
-  ```
+`--check` 会向 Bamboo 请求 `GET /api/v1/execute/defaults` 并显示当前模型。要验证机器人凭据和消息收发，请[发送第一条消息](#发送第一条消息)。
 
-`--check` 会对配置的 Bamboo 实例调用 `GET /api/v1/execute/defaults`，打印解析出的模型后退出。
-接入平台之前，可以用它确认设备 token 和 base URL 是否正确。它不会验证 Telegram/飞书凭据、消息
-投递，也不会跑完整的 agent 任务。
+</details>
 
 ## 配置
 
-Magpie 按以下优先级读取 `magpie.json`：`--config` 参数，然后是 `$BAMBOO_PLUGIN_SERVICE_CONFIG`，
-最后是 `./magpie.json`。在 Unix 上，如果配置文件对同组或其他用户可读，启动时会发出警告（文件里以
-明文保存 Bamboo 设备 token 和平台机器人密钥）。
+1. **与 Bamboo 配对。** 给鹊单独配对一台设备。[配对接口](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs)返回的 `device_id` 和 `device_token` 分别填入 `bamboo.device_id` 和 `bamboo.token`。令牌只显示一次。
+
+   <details>
+   <summary>用访问密码或一次性配对码获取设备凭据</summary>
+
+   使用已配对设备向 `POST /v2/pair/code` 申请一次性配对码。在本机用 Python 3 运行以下命令，根据提示输入配对码。输入时不会回显，请妥善保管返回的设备令牌。
+
+   ```sh
+   python3 -c 'import getpass, json; print(json.dumps({"code": getpass.getpass("Pairing: "), "label": "magpie"}))' |
+     curl -fsS http://127.0.0.1:9562/v2/pair -H 'Content-Type: application/json' --data-binary @-
+   ```
+
+   如果服务器使用访问密码，把 Python 示例中的 `"code"` 改为 `"root_password"`，再根据提示输入密码。
+
+   </details>
+
+2. **选择机器人。** 只保留你使用的平台配置。Telegram 使用轮询，[飞书和 Lark](#飞书--lark-配置) 使用长连接，都无需公开 webhook 地址。
+3. **指定谁能发消息。** 在 `allow_from` 里用字符串填写 Telegram 用户 ID 或飞书、Lark 的 `open_id`。空列表会拒绝所有发送者。
+
+保存前替换示例中的占位符。文件里有明文密钥，在 Unix 上请用 `chmod 600` 限制文件访问权限。鹊会在同一目录保存会话映射，也请保护好该目录。
 
 ```json
 {
   "bamboo": {
     "base_url": "http://127.0.0.1:9562",
-    "device_id": "bamboo_abc123",
-    "token": "bd1_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "device_id": "<device_id>",
+    "token": "<device_token>"
   },
   "platforms": [
-    { "type": "telegram", "token": "123456:ABC-DEF...", "allow_from": ["123456789"] },
+    {
+      "type": "telegram",
+      "token": "<机器人令牌>",
+      "allow_from": ["<Telegram 用户 ID>"]
+    },
     {
       "type": "feishu",
-      "app_id": "cli_xxxxxxxx",
-      "app_secret": "xxxxxxxxxxxxxxxx",
+      "app_id": "<应用 ID>",
+      "app_secret": "<应用密钥>",
       "domain": "feishu",
-      "allow_from": ["ou_xxxxxxxx"]
+      "allow_from": ["<open_id>"]
     }
   ]
 }
 ```
 
-`bamboo.device_id`/`bamboo.token` 是 Bamboo 签发的已配对设备凭据，Magpie 的每个请求都以这个
-设备的身份认证。Lotus Next 目前还没有设备配对界面，需要调用 Bamboo 的 `POST /v2/pair` 接口获取。
-在 Bamboo 已启用访问密码的情况下：
+[配置文件的查找顺序](src/config.rs)依次是 `--config`、`$BAMBOO_PLUGIN_SERVICE_CONFIG`、`./magpie.json`。
 
-```bash
-curl -sS -X POST http://127.0.0.1:9562/v2/pair \
-  -H 'Content-Type: application/json' \
-  -d '{"root_password":"<你的 Bamboo 访问密码>","label":"magpie"}'
-```
+## 发送第一条消息
 
-把返回的 `device_id` 填入 `bamboo.device_id`，`device_token` 填入 `bamboo.token`；token 只显示
-一次。也可以由一台已配对的设备通过 `POST /v2/pair/code` 申请一次性配对码，再用
-`{"code":"<配对码>","label":"magpie"}` 兑换。见 Bamboo 的
-[配对路由源码](https://github.com/bigduu/Bamboo-agent/blob/dev/crates/app/bamboo-server/src/routes/agent.rs)。
-`allow_from` 为空时会拒绝所有入站消息（启动时记录警告），因此刚配置好的平台条目不会意外地对整个
-互联网开放。
+私聊机器人，先发「这段对话的关键词是兰花」，再问「刚才的关键词是什么？」。检查同一个对话里能否收到「兰花」这个答案。
 
-可用的配置项见[配置类型和测试](src/config.rs)。
+- `/status` 查看当前会话及忙闲状态。
+- `/stop` 停止当前任务。
+- `/new` 为当前聊天和发送者开启新会话。
 
-在 Unix 上，请运行 `chmod 600 magpie.json` 让本地配置保持私有。配置所在目录也要保护好：Magpie
-会把对话/会话映射保存在配置文件旁边。插件构建面向 macOS、Linux 和 Windows；本次文档审查没有实测
-各平台的原生行为，也没有通过真实即时通讯账号收发消息。
+如果机器人没有回复，检查 `allow_from` 中的发送者 ID，并在日志中查找 `user not in allow_from`。
 
 ## 飞书 / Lark 配置
 
-以下步骤对应 `src/platforms/feishu/` 中飞书适配器实际实现的内容：
+1. 在[飞书开放平台](https://open.feishu.cn/app)或 [Lark 开发者平台](https://open.larksuite.com/app)创建企业自建应用。启用机器人，授予收发消息权限，复制 App ID 和 App Secret。
+2. 选择长连接方式订阅 `im.message.receive_v1`。要用按钮回答提问和处理审批，再启用 `card.action.trigger`。也可以直接打字回复。
+3. 两个平台都使用 `"type": "feishu"`。将 `domain` 设为 `feishu`、`lark` 或以 HTTPS 开头的服务地址。
+4. 发布应用供组织内使用。如果不知道自己的 `open_id`，可以先留空允许列表，给机器人发送一条消息，从拒收日志中找到 `user_id`，填入配置后重启鹊。
+5. 私聊机器人，或在群聊里 @ 它。回复使用文本卡片，不发送图片或文件。
 
-1. 在[飞书开放平台](https://open.feishu.cn/app)（或 [Lark Developer](https://open.larksuite.com/app)）
-   创建一个企业自建应用，并开启**机器人**能力。把 App ID（`cli_…`）和 App Secret 分别填入
-   `app_id` / `app_secret`。
-2. 在事件订阅中选择**长连接**方式接收事件（不需要公网地址），并订阅 `im.message.receive_v1`。
-   给应用开通接收消息、以机器人身份发送消息所需的消息权限。
-3. 如果想用按钮回答 agent 的提问和权限确认，还要通过长连接开启卡片回调 `card.action.trigger`。
-   直接打字回复也可以。
-4. 飞书（国内）设置 `"domain": "feishu"`，Lark 设置 `"domain": "lark"`；也可以填一个 `https://`
-   开头的 base URL。
-5. 把你的 `open_id`（`ou_…`）加进 `allow_from`。如果不知道自己的 open_id，先启动 Magpie，给机器人
-   发一条消息，然后在日志里找 `rejected inbound message — user not in allow_from` 这条警告，里面
-   记录了你的 `user_id`。
-6. 发布应用版本，让它在你的组织内可用，然后直接私聊机器人。在群聊里，只有 @ 机器人时 Magpie 才会
-   响应。
+## 工作原理
 
-聊天命令：`/new` 开始新会话，`/stop` 停止当前任务，`/status` 查看当前会话。回复以文本卡片形式
-发送，不会发送图片和文件。
+[消息桥接模块](src/bridge.rs)通过 Bamboo 的 [HTTP API](src/bamboo/client.rs) 和 [WebSocket 事件流](src/bamboo/stream.rs)收发消息。鹊[从 Bamboo 拆分出来](https://github.com/bigduu/Bamboo-agent/issues/477)，作为独立进程运行。名字取自七夕传说中的鹊桥。
 
-上面提到的控制台菜单和权限名称在飞书与 Lark 的不同版本中可能略有差异；本次审查没有创建真实应用。
+[MIT 许可证](LICENSE)
